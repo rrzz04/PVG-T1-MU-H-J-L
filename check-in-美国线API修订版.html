@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>J岛值机防呆助手</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:-apple-system, BlinkMacSystemFont, sans-serif;background:#f2f2f7;margin:0;padding:15px;color:#333;padding-bottom:100px}
+.container{max-width:600px;margin:0 auto}
+.step-bar{display:flex;gap:4px;margin-bottom:15px;background:#fff;padding:10px;border-radius:12px}
+.dot{flex:1;height:6px;border-radius:3px;background:#ddd}
+.dot.done{background:#34c759}
+.dot.active{background:#007aff}
+.card{background:#fff;border-radius:15px;padding:20px;box-shadow:0 4px 12px rgba(0,0,0,.06);display:none}
+.card.active{display:block;animation:fade .25s}
+@keyframes fade{from{opacity:0;transform:translateY(8px)}
+to{opacity:1;transform:none}}
+h2{margin:0 0 6px;font-size:21px}
+.sub{color:#888;font-size:14px;margin-bottom:18px}
+label.lbl{display:block;font-size:14px;color:#666;margin:14px 0 6px;font-weight:600}
+input[type=text], select{width:100%;padding:14px;font-size:18px;border:2px solid #e0e0e0;border-radius:12px;background:#fafafa}
+input:focus, select:focus{outline:none;border-color:#007aff}
+.chk{display:flex;align-items:center;padding:16px;background:#f7f8fa;border-radius:12px;margin-bottom:10px;border-left:5px solid #c7c7cc;min-height:60px}
+.chk:active{transform:scale(.985)}
+.chk input{width:26px;height:26px;margin-right:14px;flex-shrink:0;pointer-events:none}
+.chk span{font-size:17px;line-height:1.4}
+.chk.warn{border-left-color:#ff3b30;background:#fff2f2}
+.chk.on{background:#eaf9ee;border-left-color:#34c759}
+.seg{display:flex;gap:10px;margin:10px 0 16px}
+.seg button{flex:1;padding:16px;font-size:17px;font-weight:700;border:2px solid #ddd;background:#fff;border-radius:12px;color:#666}
+.seg button.on{border-color:#007aff;background:#e8f2ff;color:#007aff}
+.seg button.on.danger{border-color:#ff3b30;background:#fff0f0;color:#ff3b30}
+.btns{position:fixed;bottom:0;left:0;right:0;background:#fff;padding:12px 15px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -2px 12px rgba(0,0,0,.08)}
+.btns-in{max-width:600px;margin:0 auto;display:flex;gap:10px}
+button.act{flex:1;padding:16px;font-size:19px;font-weight:700;border:none;border-radius:12px}
+button.back{flex:0 0 90px;background:#e8e8ed;color:#555}
+button.next{background:#007aff;color:#fff}
+button.finish{background:#34c759;color:#fff}
+button.act:disabled{background:#c9c9ce;color:#999}
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99;display:none;padding:20px;overflow-y:auto;color:#fff}
+.mask .box{background:#2c2c2e;border:2px solid #ff3b30;border-radius:16px;padding:20px;margin-top:30px}
+.mask h2{color:#ff3b30;text-align:center}
+.mask .chk{background:#3a3a3c;color:#fff}
+.mask .chk.on{background:#1f3d28}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="step-bar" id="bar"></div>
+  <div class="card active" id="s1">
+    <h2>1. 航班与旅客</h2>
+    <div class="sub">先确认往哪走，再往下查</div>
+    <label class="lbl">目的地</label>
+    <input type="text" id="dest" placeholder="如：罗马 / 科伦坡 / 马累" oninput="update()">
+    <label class="lbl">旅客类型</label>
+    <select id="ptype" onchange="update()">
+      <option value="out">大陆居民出境（去目的地）</option>
+      <option value="back">回乡（回原籍）</option>
+      <option value="other">其他国家／地区旅客</option>
+    </select>
+    <label class="lbl" id="natWrap" style="display:none">旅客国籍（按护照核对）</label>
+    <input type="text" id="nation" style="display:none" placeholder="如：斯里兰卡 / 美国" oninput="document.getElementById('chinaVisaStatus').value=''; update()">
+    <div id="chinaVisaWrap" hidden>
+      <label class="lbl" for="chinaVisaStatus">中国签证核验（按本次旅客实际情况）</label>
+      <select id="chinaVisaStatus" onchange="update()">
+        <option value="">未确认／按证件页提示核验</option>
+        <option value="required">不适用中国免签</option>
+        <option value="usvisa">使用美国签证办理本次行程</option>
+        <option value="exempt">已确认适用中国免签（未使用美签）</option>
+      </select>
+    </div>
+  </div>
+  <div class="card" id="s2">
+    <h2>2. 证件核验</h2>
+    <div class="sub">护照刷进去之后，逐条对</div>
+    <div id="docOptions"></div>
+    <div id="docList"></div>
+  </div>
+  <div class="card" id="s3">
+    <h2 id="apiTitle">3. API 信息</h2>
+    <div class="sub">前期录入不算数，这里必须自己核一遍</div>
+    <div id="apiOptions"></div>
+    <div id="apiList"></div>
+  </div>
+  <div class="card" id="s4">
+    <h2>4. 座位</h2>
+    <div class="sub">普通座位选中后可继续；紧急出口逐项确认后自动继续</div>
+    <label class="lbl">座位类型</label>
+    <div class="seg">
+      <button id="seatN" onclick="setSeat('normal')">普通座位</button>
+      <button id="seatE" class="danger" onclick="setSeat('emg')">紧急出口</button>
+    </div>
+  </div>
+  <div class="card" id="s5">
+    <h2>5. 行李托运</h2>
+    <div class="sub">F10、shift+F6 和旅客电话在这一步处理</div>
+    <div id="bagList"></div>
+    <label class="lbl">行李附加项（可选）</label>
+    <div id="bagExtras"></div>
+  </div>
+  <div class="card" id="s6">
+    <h2>6. 收尾放行</h2>
+    <div class="sub">全勾完才能放行</div>
+    <div id="finList"></div>
+  </div>
+</div>
+<div class="btns"><div class="btns-in">
+  <button class="act back" id="bBack" onclick="go(-1)">上一步</button>
+  <button class="act next" id="bNext" onclick="go(1)">下一步</button>
+</div></div>
+<div class="mask" id="emgMask"><div class="box">
+  <h2>⚠️ 紧急出口 ⚠️</h2>
+  <p style="text-align:center;color:#ccc">勾完五项后自动进入行李托运</p>
+  <div id="emgModalList"></div>
+  <button class="act back" style="width:100%;margin-top:16px" onclick="setSeat('')">返回重选</button>
+</div></div>
+<script>
+const RULES = {
+  "圣彼得堡": { t:"免签", i:["护照有效期 > 6个月","检查有空白页"] },
+  "喀山":     { t:"免签", i:["护照有效期 > 6个月"] },
+  "塔什干":   { t:"免签", i:["护照有效期 > 6个月"] },
+  "普吉岛":   { t:"免签", i:["护照有效期 > 6个月"] },
+  "马累":     { t:"免签 + 入境码", i:["护照有效期 > 6个月","⚠️ 查验入境码 IMUGA"] },
+  "罗马":     { t:"申根区", i:["查验申根签证 / 居留卡","⚠️ 问：接下来会去签证国吗？","⚠️ SDA/ADS 团签需领队证"] },
+  "科伦坡":   { t:"ETA", i:["⚠️ 所有人需 ETA 电子签","护照有效期 > 6个月"] },
+  "斯里兰卡": { t:"ETA", i:["⚠️ 所有人需 ETA 电子签","护照有效期 > 6个月"] }
+};
+
+// 新航线：按本柜台笔记录入。分支中的 items 是核验项，notes 只提醒，block 表示暂停上报。
+const stop = reason => ({block: `⚠️ 暂停：${reason}。请按现场流程核验并上报。`});
+const KR_TICKET = '下一目的地有效签证／适用证件已核对，且与下一目的地一致；联程机票已核对';
+const KR_BAG = '⚠️ 廉价航空不可联运；如涉及，已确认行李自提及后续手续';
+const KR_US = {
+  label: '美国｜旅客使用哪类证件？', items: ['已核对订好的美国机票及适用入境证件'], choices: {
+    'B1/B2 签证': ['有效 B1/B2 签证及 EVUS 已核对（EVUS 两年一更）'],
+    'F1 留学签证': ['有效 F1 签证及已签字的 I-20 表格已核对'],
+    '绿卡（有效）': ['绿卡仍在有效期'],
+    '过期绿卡＋延期纸': ['⚠️ 已确认延期纸仅用于转机条件核验，不用于入境韩国'],
+    '其他／不确定': ['⚠️ 已查 TIM／TIFV，按现场流程确认所持证件']
+  }
+};
+const KR_CA = {
+  label: '加拿大｜旅客使用哪类证件？', items: ['已核对订好的加拿大机票及适用入境证件'], choices: {
+    '枫叶卡': ['有效枫叶卡已核对'],
+    '贴签': ['有效加拿大贴签已核对'],
+    '其他／不确定': ['⚠️ 已查 TIM／TIFV，按现场流程确认所持证件']
+  }
+};
+const KR_TRANSIT = {
+  label: '下一目的地', items: ['已确认在仁川转机', KR_TICKET, KR_BAG], choices: {
+    '美国': KR_US, '加拿大': KR_CA, '其他': ['⚠️ 已按规则核对下一目的地的入境条件']
+  }
+};
+const KOREA_DOC = {
+  label: '韩国线｜行程方式', notes: ['韩国线仅仁川可转机。'], choices: {
+    '持韩国签证入境': ['韩国签证有效；已确认旅客符合出境条件'],
+    '仁川转机（不入境韩国）': KR_TRANSIT,
+    '仁川｜30 天内过境免签（需入境韩国）': {
+      ...KR_TRANSIT,
+      items: [...KR_TRANSIT.items, '⚠️ 已核实符合韩国 30 天过境免签条件并确认有效签证／证件和已订机票',
+        '⚠️ 未用过期绿卡＋延期纸／延期章作为韩国免签入境依据'],
+      choices: {...KR_TRANSIT.choices, '美国': {
+        ...KR_US, choices: {...KR_US.choices, '过期绿卡＋延期纸': stop('过期绿卡加延期纸／延期章不适用于此入境分支')}
+      }}
+    }
+  }
+};
+const KOREA_API = {
+  label: '韩国线｜刷证后查验系统结果（所有国籍）', choices: {
+    '显示 00': ['刷证后已核对查验系统显示「00」'],
+    '不是 00': ['⚠️ 已检查是否涉及新旧护照或转机，并按现场流程复核处理']
+  }
+};
+const HK_TW_TRANSIT = ['往来台湾通行证及入台纸已核对', '已核对香港转机赴台行程，香港逗留不超过 7 天'];
+const HK_MACAO = ['⚠️ 澳门去香港：已按现场流程用 Alt+Y、Alt+Q 修改并复核两个 CHN'];
+const HK_MAINLAND = {
+  label: '香港｜大陆居民使用的证件／行程', choices: {
+    '港澳通行证｜单次签注': ['单次签注有效'],
+    '港澳通行证｜多次签注': ['多次签注有效'],
+    '港澳通行证｜逗留': {
+      label: '香港逗留｜是否为没有香港身份证的大陆儿童？', choices: {
+        '是｜大陆儿童没有香港身份证': ['⚠️ 已查验有效的香港 E-Visa（不能只看入境小白条）'],
+        '否｜其他逗留旅客': ['已查验香港身份证、入境小白条或有效 E-Visa']
+      }
+    },
+    '护照｜7 天内经港转机去其他国家': ['已核对 7 天内从香港前往其他国家的转机机票',
+      '⚠️ 下一站不是台湾；若是台湾，不按此护照分支处理，须上报'],
+    '护照｜香港 E-Visa': ['香港 E-Visa 有效；右上角是 CHN-P（CHN-T 对应通行证）'],
+    '护照｜境外申请的香港贴签': ['已核对在国外申请的香港贴签'],
+    '护照｜经香港转机去台湾': stop('大陆护照赴台不走此香港转机分支'),
+    '往来台湾通行证＋入台纸｜经香港赴台': HK_TW_TRANSIT,
+    '其他／不确定': ['⚠️ 已按现场流程确认所持证件和行程']
+  }
+};
+const HK_OTHER = {
+  label: '香港｜旅客使用的证件／行程', choices: {
+    '台湾居民｜台胞证': ['台胞证有效期大于 30 天＋在港逗留日'],
+    '台湾居民｜护照': ['护照有效期大于 90 天＋在港逗留日', '已核对台胞证（出边防使用）'],
+    '香港居民回港': ['已刷回乡证', '已输入身份证号', '已开 home：上侧 CHN-T-CHN，下侧 证件号-I-CHN'],
+    '往来台湾通行证＋入台纸｜经香港赴台': HK_TW_TRANSIT,
+    '澳门去香港': HK_MACAO,
+    '其他／不确定': ['⚠️ 已按现场流程确认所持证件和行程']
+  }
+};
+const HK_BACK = {
+  label: HK_OTHER.label, choices: {
+    '香港居民回港': HK_OTHER.choices['香港居民回港'],
+    '澳门去香港': HK_MACAO,
+    '其他／不确定': HK_OTHER.choices['其他／不确定']
+  }
+};
+
+// 台湾线据《航线与证件手写笔记_六页转录_修订版》05 / 06 录入。
+const TW_MAINLAND = {
+  label: '台湾｜大陆居民使用的证件', choices: {
+    '往来台湾通行证＋入台纸': ['已核对往来台湾通行证及入台纸要求（包括是否有面谈）',
+      '入台纸已打印；探亲、团聚须查原件'],
+    '往来台湾通行证＋有效居留证': ['已核对往来台湾通行证和有效居留证'],
+    '海员｜使用护照': ['已核对护照、入台纸、邀请函及海员证', '入台纸已打印；探亲、团聚须查原件'],
+    '其他／不确定': ['⚠️ 已按现场流程核验']
+  }
+};
+const TW_OTHER = {
+  label: '台湾｜旅客类型', choices: {
+    '香港居民': ['已在柜台查验回乡证和护照；护照有效期大于 6 个月',
+      '出生地为内地：已核对打印的《香港澳门居民网络申请入台许可同意书暨入境登记表》或入台纸',
+      '⚠️ 首次须打印；遇到应打印但未打印的入台文件，须上报'],
+    '其他／不确定': ['⚠️ 已按现场流程核验']
+  }
+};
+const TW_BACK = ['已核对台胞证和护照；台胞证过期或遗失不可按此分支办理', '⚠️ 护照若过期，已上报巡岛'];
+// 澳门：证件有效期按柜台笔记分组；需要落地签确认时必须等对方站同意。
+const MFM_30 = '证件剩余有效期至少为 30 天＋在澳逗留日';
+const MFM_90 = '证件剩余有效期至少为 90 天＋在澳逗留日';
+const MFM_VISA = {
+  label: '澳门｜是否为可办理落地签的护照？', choices: {
+    '不涉及落地签': ['已核对，不涉及可办理落地签的护照'],
+    '可办理落地签｜已上报且对方站同意': ['⚠️ 已上报并提前与对方站确认，且已获对方站同意'],
+    '可办理落地签｜未上报／未获同意': stop('须上报并提前联系对方站，同意后才可继续'),
+    '不确定': stop('须先核实是否涉及可办理落地签的护照')
+  }
+};
+const MACAU_DOC = {
+  label: '澳门｜旅客使用的证件／行程', notes: [
+    '委托书口径待确认：附件记有澳门居民例外，与此前口头要求不同。未确认前先按原要求核验；如遇该情形且无委托书，先上报，不自行按例外处理。'
+  ], items: [
+    '⚠️ 已核对年龄和同行情况；未满 18 岁单独乘行的旅客已查验委托书',
+    '⚠️ 非洲或第三国旅客赴澳门：如适用，已核对回程机票；涉及落地签须上报'
+  ], choices: {
+    '往港澳通行证／往来港澳通行证（非一次性）': ['通行证在有效期内'],
+    '大陆居民｜护照＋转机机票': {...MFM_VISA, items: ['已核对护照及 7 天内从澳门出发的转机机票']},
+    '香港居民｜回乡证＋香港永久性居民身份证': ['已核对回乡证和 2019 年后的香港永久性居民身份证（注意「永久」）'],
+    '香港居民｜护照＋回乡证': {...MFM_VISA, items: ['已核对护照和回乡证，确认走笔记所记的 7 天免签分支']},
+    '回乡证＋澳门身份证': ['已核对回乡证及澳门身份证'],
+    '香港永久性居民身份证': ['香港永久性居民身份证在有效期内'],
+    '台胞证／一次性通行证': [MFM_30],
+    '台湾护照': {...MFM_VISA, items: [MFM_90, '已一并核对台胞证（出边防使用）']},
+    '中华人民共和国旅行证': [MFM_90],
+    '外国护照': {...MFM_VISA, items: [MFM_90]},
+    '香港身份证＋香港签证身份书或香港回港证': ['已查验香港身份证及配套的香港签证身份书或香港回港证', MFM_90],
+    '其他／证件不确定': stop('须先核实证件和适用要求')
+  }
+};
+// 日本线：按柜台笔记与补充说明录入。
+const JP_NRT = /成田|\b(?:NRT|NARITA)\b/i;
+const JP_HND = /羽田|\b(?:HND|HANEDA)\b/i;
+const JP_SHORT_PASS = [
+  '已核对已订妥的第三国续程机票',
+  '已确认续程在抵达日本后 72 小时内离境'
+];
+const JP_APEC = ['已核验 APEC 卡及该旅客赴日免签适用性'];
+const JP_SELF_BAG = '不能直挂行李；如有托运行李，已确认自提、再托运安排及所需入境条件';
+const JP_NARITA = {
+  label: '成田｜续程航站楼／航司',
+  items: ['已确认下一程也在成田，不是其他机场'], choices: {
+    'T1｜ZG 或 WS': [JP_SELF_BAG],
+    'T3': [JP_SELF_BAG],
+    '其他／不确定': ['已确认航站楼及实际联运、行李处理方式']
+  }
+};
+const JP_HANEDA = {
+  label: '羽田｜是否为一本票？', choices: {
+    '一本票': ['已核对一本票及联运、中转和行李直挂安排'],
+    '非一本票': ['非一本票不可联运；已核对续程及行李安排']
+  }
+};
+function japanTransit(dest) {
+  const handling = JP_NRT.test(dest) && !JP_HND.test(dest) ? JP_NARITA
+    : JP_HND.test(dest) && !JP_NRT.test(dest) ? JP_HANEDA : {
+      label: '日本转机｜实际转机机场', choices: {
+        '成田 NRT': JP_NARITA, '羽田 HND': JP_HANEDA,
+        '其他机场': ['已核对续程机场及行李处理方式'],
+        '机场待核实': stop('先核实实际转机机场及续程安排')
+      }
+    };
+  const withItems = items => ({...handling, items: [...items, ...(handling.items || [])]});
+  return {
+    label: '日本转机｜按哪种方式办理？', choices: {
+      '72 小时内转第三国｜Short Pass': withItems(JP_SHORT_PASS),
+      '持 APEC 卡｜按免签条件核验': withItems(JP_APEC),
+      '其他转机方式': withItems(['已核对续程及适用的转机／入境证件要求'])
+    }
+  };
+}
+function japanDoc(ptype, dest) {
+  if (ptype === 'back') return ['已核对日本护照', '已查验中国签证'];
+  const residentItems = ['已核对有效在留卡及入境章', ...(ptype === 'other' ? ['已查验有效中国签证'] : [])];
+  return {
+    label: '日本｜旅客使用的证件／行程', choices: {
+      '持有效在留卡｜再入国': {label: '日本在留｜旅客类型', items: residentItems, choices: {
+        '一般在留': ['已核对离开日本的时长；超过 1 年须查有效再入国许可'],
+        '特别永住者': ['已核对特别永住身份，离开日本不超过 2 年']
+      }},
+      '特殊情况｜原在留卡过期／离日超 1 年且未办再入国许可': {
+        label: '日本｜是否已按无在留卡的新入境情形上报？', choices: {
+          '尚未上报／待复核': stop('按无在留卡的新入境情形处理；先上报，未复核前不继续'),
+          '已上报并完成复核': ['已按无在留卡的新入境情形核验赴日证件，未用旧在留卡作为依据']
+        }
+      },
+      '无在留卡｜按赴日证件核验': ['已核对护照与本次赴日适用的签证或其他入境证件'],
+      '持 APEC 卡｜赴日入境': JP_APEC,
+      '经日本转机': japanTransit(dest)
+    }
+  };
+}
+const VOA = {
+  la: ['证件类型：落地签', '护照有效期 > 6个月', '⚠️ 去老挝已备 500 人民币现金'],
+  kh: ['证件类型：落地签', '护照有效期 > 6个月']
+};
+
+const VN_REMINDER = '⚠️ 每个不确定的国籍或免签情形都查 TIM。按笔记，P.R.C「免 30 天」只看富国岛（PQC），不能套到河内（HAN）或胡志明市（SGN）；须按实际到达机场核验。';
+const VIETNAM_MAINLAND = {
+  label: '越南｜大陆居民使用的证件', notes: [VN_REMINDER], choices: {
+    '护照＋另纸签': ['另纸签已核对；如旅客有居留证，须和另纸签一并出示、查验'],
+    '护照＋电子签': ['电子签有效（电子版可用）'],
+    '护照＋落地签批文': ['落地签批文已打印'],
+    '护照＋身份认证书（蓝色本本）': ['身份认证书（蓝色本本）有效'],
+    '公务护照＋出入境证明': ['公务护照及出入境证明已核对，已确认适用免签'],
+    '按免签办理／不确定': ['⚠️ 已查 TIM，确认具体国籍和机场适用的入境条件']
+  }
+};
+
+const API_ITEMS = [
+  "姓名 / 证件号 与护照一致",
+  "航班号 / 日期 正确",
+  "⚠️ 前期录入不作数，已逐项复核"
+];
+
+const BAG_ITEMS = [
+  "行李条已拴挂（旧条已撕）",
+  "⚠️ F10 打 VISA / 居留卡有效期",
+  "⚠️ shift+F6备注已核对（团签 / 特殊旅客）",
+  "⚠️ 登记旅客电话"
+];
+// 有条件的行李项：[勾选入口, 勾选后显示的检查项]
+const BAG_EXTRAS = [
+  ["有超重", "超重已收费 / 已确认"],
+  ["有超件", "超件已收费 / 已确认"]
+];
+const BAG_OPTS = ["特殊行李（婴儿车 / 运动器材）已挂牌"];
+
+const FIN_ITEMS = [
+  "登机牌 + 证件已交还旅客",
+  "旅客已确认登机口 / 时间"
+];
+
+const EMG_ITEMS = [
+  "旅客年龄 15–65 岁",
+  "非孕妇 / 无伤残 / 不带婴儿",
+  "⚠️ 已贴《紧急出口须知》小蓝贴",
+  "⚠️ 已贴大黄贴",
+  "⚠️ 系统内已添加备注"
+];
+
+const $ = id => document.getElementById(id);
+const value = id => $(id).value.trim();
+const cards = [...document.querySelectorAll('.card')];
+const required = [null, 'docList', 'apiList', null, 'bagList', 'finList'];
+const fixed = {bagList: BAG_ITEMS, finList: FIN_ITEMS};
+let step = 0, seatType = '', emgDone = false;
+
+function checkRow(text, onChange = update) {
+  const box = document.createElement('label');
+  const check = document.createElement('input');
+  const caption = document.createElement('span');
+  box.className = text.includes('⚠️') ? 'chk warn' : 'chk';
+  check.type = 'checkbox';
+  caption.textContent = text;
+  check.onchange = () => {
+    box.classList.toggle('on', check.checked);
+    onChange(check.checked);
+  };
+  box.append(check, caption);
+  return box;
+}
+function fill(id, items, onChange) {
+  $(id).replaceChildren(...items.map(text => checkRow(text, onChange)));
+}
+function fillBagExtras() {
+  const rows = BAG_EXTRAS.flatMap(([trigger, detail]) => {
+    const area = document.createElement('div');
+    area.hidden = true;
+    const option = checkRow(trigger, selected => {
+      area.hidden = !selected;
+      area.replaceChildren(...(selected ? [checkRow(detail)] : []));
+    });
+    return [option, area];
+  });
+  $('bagExtras').replaceChildren(...rows, ...BAG_OPTS.map(text => checkRow(text)));
+}
+
+const MALAYSIA_DESTS = [
+  [/槟城|檳城|\b(?:PEN|PENANG)\b/i, '槟城'],
+  [/吉隆坡|\b(?:KUL|KL|KUALA\s*LUMPUR)\b/i, '吉隆坡']
+];
+const malaysiaCity = d => MALAYSIA_DESTS.find(([pattern]) => pattern.test(d))?.[1];
+const MALAYSIA_ITEMS = [
+  '护照有效期大于 6 个月',
+  '已核对 30 天内离开马来西亚的已订机票'
+];
+
+const CA_DIRECT = {
+  label: '加拿大｜本次使用的证件', choices: {
+    '贴签': ['已核对有效加拿大贴签'],
+    '枫叶卡': ['已核对有效枫叶卡'],
+    '其他／不确定': stop('不走贴签或枫叶卡常规分支')
+  }
+};
+const CA_CITIES = /加拿大|多[伦倫]多|[温溫]哥[华華]|[渥沃]太[华華]|蒙特利[尔爾]|蒙特婁|[满滿]地可|卡[尔爾]加里|卡加利|埃德蒙[顿頓]|[爱愛]民[顿頓]|魁北克|[温溫]尼伯|哈利法克斯|萨斯卡通|[里雷]贾纳|基洛纳|黄刀[镇市]|怀特霍斯|惠[斯士]勒|班夫|滑铁卢|密西沙加|列治文市|\b(?:CANADA|TORONTO|VANCOUVER|OTTAWA|MONTR[EÉ]AL|CALGARY|EDMONTON|QU[EÉ]BEC|WINNIPEG|HALIFAX|SASKATOON|REGINA|KELOWNA|YELLOWKNIFE|WHITEHORSE|BANFF|MISSISSAUGA|YYZ|YTZ|YTO|YVR|YUL|YMQ|YOW|YYC|YEG|YQB|YWG|YHZ|YXE|YQR|YLW|YYJ|YKF|YHM|YYT|YXY|YZF)\b/i;
+// 美国直飞：柜台笔记，不作为入境资格判断。
+const US_DEST = /美[国國]|紐約|纽约|洛杉矶|洛杉磯|旧金山|舊金山|三藩市|西雅图|西雅圖|芝加哥|波士顿|波士頓|休斯[顿頓]|达拉斯|達拉斯|迈阿密|邁阿密|亚特兰大|亞特蘭大|檀香山|华盛顿|華盛頓|底特律|拉斯维加斯|拉斯維加斯|费城|費城|纽瓦克|紐瓦克|\b(?:UNITED STATES(?: OF AMERICA)?|USA|US|NEW YORK|LOS ANGELES|SAN FRANCISCO|SEATTLE|CHICAGO|BOSTON|HOUSTON|DALLAS|MIAMI|ATLANTA|HONOLULU|WASHINGTON|DETROIT|LAS VEGAS|PHILADELPHIA|NEWARK|JFK|EWR|LGA|NYC|LAX|SFO|SEA|ORD|BOS|IAH|DFW|MIA|ATL|HNL|IAD|DCA|DTW|LAS|PHL|SJC|SAN|MSP|DEN)\b/i;
+const US_GREEN = '绿卡';
+const US_STUDENT = '学生签';
+const US_NO_EVUS = '不适用 EVUS';
+const US_DIRECT = {
+  label: '美国｜本次使用的证件', choices: {
+    [US_GREEN]: ['已核对绿卡及卡面截止日期'],
+    'B1/B2 签证': {
+      label: '美国 B1/B2｜本次是否适用 EVUS？',
+      items: ['已核对 B1/B2 签证及其实际有效期'], choices: {
+        '适用 EVUS': ['⚠️ 已查验 EVUS 并确认未过期'],
+        [US_NO_EVUS]: ['已确认本次不适用 EVUS'],
+        '不确定／EVUS 未核实或已过期': stop('须先核实 EVUS 适用性或处理 EVUS 状态')
+      }
+    },
+    [US_STUDENT]: ['已核对学生签证及 I-20 表格，已核对 I-20 所列项目截止日期'],
+    '工作签': stop('工作签，请直接联系现场同事或负责人求助，暂不走常规分支'),
+    '其他／不确定': stop('须先按现场流程确认旅客所持证件')
+  }
+};
+function usFinishItems(profile, evus) {
+  if (profile === US_GREEN) return ['⚠️ 已在最后备注记录：PU1，MSG/LVKA：xxxxxx（绿卡截止日期）'];
+  if (profile === US_STUDENT) return ['⚠️ 已在最后备注记录 I-20 所列项目截止日期'];
+  if (profile === 'B1/B2 签证' && evus === US_NO_EVUS) return ['⚠️ 已在最后备注记录 B1/B2 签证的起始日期和截止日期（以签证页为准）'];
+  return [];
+}
+function routeFor(d) {
+  if (/韩国|仁川|首尔|金浦|釜山|济州|\b(?:ICN|GMP|PUS|CJU|KOREA|INCHEON|SEOUL|BUSAN|JEJU)\b/i.test(d)) return 'kr';
+  if (/(?:去|赴|到|飞|往)\s*(?:澳门|澳門|MFM)/i.test(d)) return 'mo';
+  if (/香港|\b(?:HKG|HONG\s*KONG)\b/i.test(d)) return 'hk';
+  if (/澳门|澳門|\b(?:MFM|MACA[OU])\b/i.test(d)) return 'mo';
+  if (/越南|富国岛|河内|胡志明|西贡|岘港|芽庄|\b(?:HAN|SGN|PQC|DAD|CXR|VIET\s*NAM|HANOI|SAIGON)\b/i.test(d)) return 'vn';
+  if (/台湾|臺灣|台北|臺北|桃园|桃園|高雄|松山|台中|臺中|\b(?:TPE|TSA|KHH|RMQ|TAIWAN|TAIPEI|KAOHSIUNG)\b/i.test(d)) return 'tw';
+  if (/老挝|寮国|万象|琅勃拉邦|\b(?:VTE|LPQ|LAOS|VIENTIANE)\b/i.test(d)) return 'la';
+  if (/柬埔寨|金边|暹粒|\b(?:PNH|KTI|SAI|REP|CAMBODIA|PHNOM\s+PENH|SIEM\s+REAP)\b/i.test(d)) return 'kh';
+  if (/君士坦丁堡|伊斯坦布[尔爾]|\b(?:IST|ISTANBUL|CONSTANTINOPLE)\b/i.test(d)) return 'ist';
+  if (/[奥奧]克[兰蘭]|\b(?:AKL|AUCKLAND)\b/i.test(d)) return 'akl';
+  if (/布里斯班|布里斯本|[悉雪]尼|墨[尔爾]本|\b(?:BNE|SYD|MEL|BRISBANE|SYDNEY|MELBOURNE)\b/i.test(d)) return 'au';
+  if (JP_NRT.test(d) || JP_HND.test(d) || /日本|东京|東京|大阪|关西|關西|名古屋|福冈|福岡|札幌|冲绳|沖繩|\b(?:JAPAN|TOKYO|OSAKA|KIX|NGO|FUK|CTS|OKA)\b/i.test(d)) return 'jp';
+  if (CA_CITIES.test(d)) return 'ca';
+  if (US_DEST.test(d)) return 'us';
+  if (malaysiaCity(d)) return 'my';
+  return '';
+}
+
+const isColombo = d => /科伦坡|\b(?:CMB|COLOMBO)\b/i.test(d);
+function sriLankan(p) {
+  return p === 'other' && /^(?:斯里兰卡(?:籍|人)?|sri[\s-]*lanka(?:n)?|lka?)$/i.test(value('nation'));
+}
+const CHINA_VISA = '⚠️ 斯里兰卡籍：查验中国签证';
+const CHINA_VISA_BACK = '⚠️ 如为斯里兰卡籍，已查验中国签证';
+function chinaVisaItems(p) {
+  if (p === 'back') return [CHINA_VISA_BACK];
+  if (p !== 'other') return [];
+  if (sriLankan(p)) return [CHINA_VISA];
+  const status = value('chinaVisaStatus');
+  if (status === 'usvisa') return ['⚠️ 本次行程使用美国签证：查验中国签证'];
+  if (status === 'required') return ['⚠️ 不适用中国免签：查验中国签证'];
+  if (status === 'exempt') return [];
+  if (/^(?:美[国國](?:籍|人)?|u\.?s\.?(?:a\.?)?|united states(?: of america)?|american)$/i.test(value('nation'))) {
+    return ['⚠️ 美国籍：核对本次是否适用中国免签；不适用时查验中国签证'];
+  }
+  return ['⚠️ 已核对本次是否适用中国免签；不适用或使用美签时，须查验中国签证'];
+}
+
+const SCHENGEN_DESTS = [
+  [/米[兰蘭]|\b(?:MILAN(?:O)?|MXP|LIN)\b/i, '米兰', '意大利'],
+  [/布[达達]佩斯|\b(?:BUDAPEST|BUD)\b/i, '布达佩斯', '匈牙利'],
+  [/[马馬]德里|\b(?:MADRID|MAD)\b/i, '马德里', '西班牙'],
+  [/巴塞[罗羅]那|\b(?:BARCELONA|BCN)\b/i, '巴塞罗那', '西班牙']
+];
+
+function docItems() {
+  const d = value('dest'), p = value('ptype');
+  const colombo = isColombo(d);
+  const validity = '核对证件有效期 > 6个月';
+  if (p === 'back') return [
+    '查验中国入境章 / 中国签证', ...chinaVisaItems(p),
+    validity, '⚠️ 确认原籍国与机票一致'
+  ];
+  if (p === 'other') return [
+    ...chinaVisaItems(p),
+    '查验该国入境要求（签证 / 免签）', '⚠️ 已查询 TIM / TIFV', validity, '⚠️ 国籍与签证签发国是否一致'
+  ];
+  const existing = colombo ? RULES['科伦坡'] : RULES[Object.keys(RULES).find(place => d.includes(place))];
+  const schengen = !existing && SCHENGEN_DESTS.find(([pattern]) => pattern.test(d));
+  if (schengen) {
+    const [, city, country] = schengen;
+    const rome = RULES['罗马'];
+    return [`证件类型：${rome.t}（${city} · ${country}）`, ...rome.i];
+  }
+  const rule = existing;
+  return rule ? [`证件类型：${rule.t}`, ...rule.i] : ['护照有效期 > 6个月', '⚠️ 目的地签证 / 免签政策已确认'];
+}
+
+function routeDoc(route) {
+  const p = value('ptype');
+  const extra = [
+    ...(p === 'other' ? ['⚠️ 已查询 TIM / TIFV'] : []),
+    ...chinaVisaItems(p)
+  ];
+  if (route === 'kr') {
+    const d = value('dest');
+    const nonIcn = /金浦|釜山|济州|\b(?:GMP|PUS|CJU|BUSAN|JEJU)\b/i.test(d) && !/仁川|\b(?:ICN|INCHEON)\b/i.test(d);
+    return {rule: nonIcn ? {...KOREA_DOC, choices: {'持韩国签证入境': KOREA_DOC.choices['持韩国签证入境']}} : KOREA_DOC, extra};
+  }
+  if (route === 'hk') {
+    if (p === 'other' && /^(?:印度(?:籍|人)?|india(?:n)?|ind)$/i.test(value('nation'))) {
+      extra.push('⚠️ 印度籍：签证已逐字核对；任何字母不一致都要上报');
+    }
+    return {rule: p === 'out' ? HK_MAINLAND : p === 'back' ? HK_BACK : HK_OTHER, extra};
+  }
+  if (route === 'tw') return {rule: p === 'out' ? TW_MAINLAND : p === 'back' ? TW_BACK : TW_OTHER, extra};
+  if (route === 'ca') return {rule: CA_DIRECT, extra};
+  if (route === 'us') return {rule: US_DIRECT, extra};
+  if (route === 'mo') return {rule: MACAU_DOC, extra};
+  if (route === 'jp') return {rule: japanDoc(p, value('dest')), extra: p === 'back' ? [] : extra};
+  if (route === 'ist' && p === 'out') return {rule: [
+    '土耳其｜君士坦丁堡：护照有效期大于 6 个月',
+    '已核对行程，半年内停留不超过 90 天',
+    '⚠️ 目的地签证 / 免签政策已确认'
+  ], extra};
+  if (route === 'my' && p === 'out') return {rule: {
+    notes: [`马来西亚｜${malaysiaCity(value('dest'))}。按柜台笔记，酒店预订不设必勾项。`],
+    items: MALAYSIA_ITEMS
+  }, extra};
+  if (VOA[route] && p === 'out') return {rule: VOA[route], extra};
+  if (route === 'vn') {
+    if (p === 'out') return {rule: VIETNAM_MAINLAND, extra};
+    const items = ['⚠️ 已确认本国籍在该越南机场适用的入境条件'];
+    if (p === 'back' || /^(?:越南(?:籍|人)?|viet\s*nam(?:ese)?|vnm|vn)$/i.test(value('nation'))) {
+      items.push('⚠️ 越南籍团签回越南：如适用，已查验团签名单表');
+    }
+    return {rule: {notes: [VN_REMINDER], items}, extra};
+  }
+  return {rule: docItems(), extra: []};
+}
+
+// 同一个分支渲染器用于证件和 API；改变选择会清除上一套核验勾选。
+function showChecks(optionsId, listId, rule, base = []) {
+  const root = $(optionsId);
+  root.replaceChildren();
+  function visit(node, parent, items) {
+    if (Array.isArray(node)) { fill(listId, [...items, ...node]); update(); return; }
+    for (const text of node.notes || []) {
+      const note = document.createElement('p');
+      note.textContent = text;
+      parent.append(note);
+    }
+    const requiredItems = [...items, ...(node.items || [])];
+    if (node.block) {
+      const msg = document.createElement('p');
+      msg.textContent = node.block;
+      msg.style.color = '#a32419';
+      parent.append(msg);
+      fill(listId, []);
+      update();
+      return;
+    }
+    if (!node.choices) { fill(listId, requiredItems); update(); return; }
+    const label = document.createElement('label');
+    const select = document.createElement('select');
+    const next = document.createElement('div');
+    select.id = optionsId + '-choice-' + parent.querySelectorAll('select').length + '-' + root.querySelectorAll('select').length;
+    label.className = 'lbl';
+    label.htmlFor = select.id;
+    label.textContent = node.label;
+    select.append(new Option('请选择', ''));
+    for (const key of Object.keys(node.choices)) select.append(new Option(key, key));
+    select.onchange = () => {
+      next.replaceChildren();
+      if (select.value) visit(node.choices[select.value], next, requiredItems);
+      else { fill(listId, []); update(); }
+    };
+    parent.append(label, select, next);
+    fill(listId, []);
+    update();
+  }
+  visit(rule, root, base);
+}
+
+function allChecked(id) {
+  const checks = [...$(id).querySelectorAll('input')];
+  return checks.length > 0 && checks.every(input => input.checked);
+}
+function canNext() {
+  if (step === 0) {
+    return Boolean(value('dest') && (value('ptype') !== 'other' || value('nation')));
+  }
+  if (step === 3) return seatType === 'normal' || emgDone;
+  return allChecked(required[step]);
+}
+function update() {
+  $('bNext').disabled = !canNext();
+  const type = value('ptype');
+  for (const id of ['natWrap', 'nation']) $(id).style.display = type === 'other' ? 'block' : 'none';
+  $('chinaVisaWrap').hidden = type !== 'other';
+}
+function render() {
+  const last = step === cards.length - 1;
+  cards.forEach((card, i) => {
+    card.classList.toggle('active', i === step);
+    $('bar').children[i].className = 'dot' + (i < step ? ' done' : i === step ? ' active' : '');
+  });
+  $('bBack').style.visibility = step ? 'visible' : 'hidden';
+  $('bNext').className = last ? 'act finish' : 'act next';
+  $('bNext').textContent = last ? '完成，重置下一位' : '下一步';
+  update();
+}
+function boardingApiItems(route, ptype, profile) {
+  if (route === 'us') {
+    return [
+      ...API_ITEMS,
+      '⚠️ 美国线｜已在 API 中输入并核对五要素',
+      ...(profile === US_GREEN ? [
+        '⚠️ 绿卡旅客｜已在 API 中另行刷入绿卡信息',
+        '⚠️ 绿卡旅客｜已将绿卡记录的证件类型改为 A'
+      ] : [])
+    ];
+  }
+  if (route === 'ca' && profile === '枫叶卡') {
+    return [...API_ITEMS, '⚠️ 枫叶卡｜已按现场授权流程核对强通码：GOV：#1，AQOR/CA'];
+  }
+  if (route === 'hk' && ptype === 'out') {
+    if (profile?.startsWith('港澳通行证｜')) {
+      return [...API_ITEMS, '⚠️ 大陆居民赴港（港澳通行证）：API 已核对 CHN-T-CHN'];
+    }
+    return {
+      notes: ['大陆居民赴港：港澳通行证对应 CHN-T-CHN；其他证件按实际刷入的证件核对，不套用通行证代码。'],
+      items: API_ITEMS
+    };
+  }
+  const twPassport = ptype === 'back' || (ptype === 'other' && profile === '香港居民');
+  return route === 'tw' && twPassport ? [...API_ITEMS, '⚠️ 台湾线该旅客已用护照刷 API'] : API_ITEMS;
+}
+// 按笔记记录柜台操作；这里仅核对人工操作，不连接 API 或 APP。
+function showOceaniaApi(route) {
+  const [first, second] = route === 'akl' ? ['API', 'APP'] : ['APP', 'API'];
+  const note = document.createElement('p');
+  note.textContent = `顺序：先刷 ${first}，再刷 ${second}。刷不过：查验签证、排查原因并上报精英组，未处理前不要继续。`;
+  $('apiOptions').replaceChildren(note);
+  const refresh = () => {
+    if (!check1.checked) {
+      check2.checked = false;
+      row2.classList.remove('on');
+    }
+    check2.disabled = !check1.checked;
+    update();
+  };
+  const row1 = checkRow(`先刷 ${first}，已确认通过`, refresh);
+  const row2 = checkRow(`再刷 ${second}，已确认通过`);
+  const check1 = row1.querySelector('input');
+  const check2 = row2.querySelector('input');
+  $('apiList').replaceChildren(row1, row2, ...API_ITEMS.map(text => checkRow(text)));
+  refresh();
+}
+function go(dir) {
+  if ($('emgMask').style.display === 'block' || (dir > 0 && !canNext())) return;
+  if (step === cards.length - 1 && dir > 0) { reset(); return; }
+  step = Math.max(0, step + dir);
+  if (step !== 0) {
+    if (step === 1) {
+      const {rule, extra} = routeDoc(routeFor(value('dest')));
+      showChecks('docOptions', 'docList', rule, extra);
+    } else if (step === 2) {
+      const route = routeFor(value('dest'));
+      const oceania = route === 'akl' || route === 'au';
+      $('apiTitle').textContent = oceania ? '3. APP / API 核验' : '3. API 信息';
+      if (oceania) showOceaniaApi(route);
+      else {
+        const profile = $('docOptions').querySelector('select')?.value;
+        const api = boardingApiItems(route, value('ptype'), profile);
+        showChecks('apiOptions', 'apiList', route === 'kr' ? KOREA_API : api, route === 'kr' ? API_ITEMS : []);
+      }
+    } else if (required[step] === 'finList' && routeFor(value('dest')) === 'us') {
+      const [profile, evus] = $('docOptions').querySelectorAll('select');
+      fill('finList', [...usFinishItems(profile?.value, evus?.value), ...FIN_ITEMS]);
+    } else if (required[step] in fixed) fill(required[step], fixed[required[step]]);
+    if (step === 4) fillBagExtras();
+  }
+  render();
+  window.scrollTo(0, 0);
+}
+
+function setSeat(type) {
+  seatType = type;
+  emgDone = false;
+  const emg = type === 'emg';
+  $('seatN').classList.toggle('on', type === 'normal');
+  $('seatE').classList.toggle('on', emg);
+  $('emgMask').style.display = emg ? 'block' : 'none';
+  if (emg) {
+    fill('emgModalList', EMG_ITEMS, () => {
+      if (!allChecked('emgModalList')) return;
+      emgDone = true;
+      $('emgMask').style.display = 'none';
+      go(1);
+    });
+    $('emgModalList').querySelector('input')?.focus();
+  }
+  update();
+}
+
+function reset() {
+  for (const id of ['dest', 'nation', 'chinaVisaStatus']) $(id).value = '';
+  $('ptype').value = 'out';
+  for (const id of ['docList', 'docOptions', 'apiList', 'apiOptions', 'emgModalList', 'bagExtras', ...Object.keys(fixed)]) $(id).replaceChildren();
+  step = 0;
+  setSeat('');
+  render();
+  window.scrollTo(0, 0);
+}
+$('bar').innerHTML = '<div class="dot"></div>'.repeat(cards.length);
+reset();
+</script>
+</body>
+</html>
